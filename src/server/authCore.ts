@@ -262,12 +262,22 @@ export function fromHex(hex: string): Uint8Array {
 /**
  * 哑元哈希：用户不存在时也跑一次 PBKDF2，
  * 让"用户不存在"和"密码错误"的响应耗时接近，降低用户名枚举价值。
+ *
+ * ⚠️ 缓存的是**算好的字符串**，不是 Promise。
+ * Workers 的 `handle_cross_request_promise_resolution`（compatibility_date >= 2024-09-23 默认开启）
+ * 只允许 Promise 在创建它的那个请求里 settle，请求结束后再 settle 会被丢弃并报
+ * "This promise was created by a request that has since ended, so it can never settle"。
+ * 之前这里缓存 Promise：一旦首个登录请求在 PBKDF2 算完前结束（客户端断开/提前返回），
+ * 这个 Promise 永远不 settle，之后所有「用户不存在」的登录都会一直挂着。
+ * 缓存字符串没有这个问题 —— 数据可以跨请求共享，Promise 不行。
  */
-let dummyPasswordHash: Promise<string> | null = null;
+let dummyPasswordHash: string | null = null;
 
-export function getDummyPasswordHash(): Promise<string> {
-  dummyPasswordHash ??= hashPassword('dummy-password-not-used');
-  return dummyPasswordHash;
+export async function getDummyPasswordHash(): Promise<string> {
+  if (dummyPasswordHash !== null) return dummyPasswordHash;
+  const hash = await hashPassword('dummy-password-not-used');
+  dummyPasswordHash = hash;
+  return hash;
 }
 
 // ===== 会话 =====
